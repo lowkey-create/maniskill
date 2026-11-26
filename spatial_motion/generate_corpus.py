@@ -5,12 +5,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .plan import SPLITS, START_INDICES, STARTS, motions, pilot_plan
+from .plan import (
+    HOLD, SPLITS, START_INDICES, START_TOLERANCE_M, STARTS, TRACK_TOLERANCE_M,
+    motions, pilot_plan,
+)
 from .plot_corpus import plot_plan, plot_recorded
-
-HOLD = 20
-START_TOLERANCE_M = 0.002
-TRACK_TOLERANCE_M = 0.010
 
 
 def write_json(path, value):
@@ -132,9 +131,9 @@ def record(selected, missing, args):
                 metadata = [entry for _, entry in group]
                 starts = np.asarray([entry["start_xyz_m"] for entry in metadata], dtype=np.float32)
                 goals = targets_for([motion.path[1:] for motion, _ in group], starts)
-                result = run_episode(env, goals, directory, "gpu", HOLD, TRACK_TOLERANCE_M,
-                                     args.seed, directory.name, video_envs=args.video_envs,
-                                     episodes=metadata, starts=starts, rgb_compression="gzip")
+                result = run_episode(env, goals, directory, args.seed,
+                                     video_envs=args.video_envs,
+                                     episodes=metadata, starts=starts)
                 verify(directory)
                 with h5py.File(directory / "expert.h5") as data:
                     for slot, (motion, entry) in enumerate(group):
@@ -142,8 +141,9 @@ def record(selected, missing, args):
                                      slot=slot, start_error_mm=result["start_mm"][slot],
                                      max_error_mm=result["max_mm"][slot],
                                      final_error_mm=result["final_mm"][slot])
-                        if entry["start_error_mm"] > 2 or max(entry["max_error_mm"],
-                                                              entry["final_error_mm"]) > 10:
+                        tracking_mm = max(entry["max_error_mm"], entry["final_error_mm"])
+                        if (entry["start_error_mm"] > 1000 * START_TOLERANCE_M
+                                or tracking_mm > 1000 * TRACK_TOLERANCE_M):
                             missing.append(dict(entry, reason="failed recorded tracking"))
                             continue
                         if motion.kind in ("line", "circle"):

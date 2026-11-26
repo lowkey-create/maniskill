@@ -5,6 +5,9 @@ from itertools import product
 import numpy as np
 
 STEP_M = 0.0035
+HOLD = 20
+START_TOLERANCE_M = 0.002
+TRACK_TOLERANCE_M = 0.010
 SPLITS = ("train", "validation", "test")
 STARTS = np.asarray(list(product(
     (470, 488, 505, 522, 540), (-45, -22, 0, 22, 45), (240, 260, 280, 300)

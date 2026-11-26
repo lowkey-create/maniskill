@@ -17,8 +17,6 @@ class SpatialMotionEnv(BaseEnv):
     SUPPORTED_REWARD_MODES = ["none"]
 
     def __init__(self, *args, robot_uids="panda", control_mode=CONTROL_MODE, **kwargs):
-        if control_mode not in (CONTROL_MODE, "pd_ee_delta_pos"):
-            raise ValueError(f"Unsupported SpatialMotion control mode: {control_mode}")
         super().__init__(*args, robot_uids=robot_uids, control_mode=control_mode, **kwargs)
 
     def _load_agent(self, options):
