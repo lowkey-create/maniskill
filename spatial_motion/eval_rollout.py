@@ -38,6 +38,26 @@ CASES = {
     "C2": ("circle", {"diameter_cm": 10, "radial_deg": 0, "rotation": 1}, CIRCLE.format(direction="counterclockwise")),
 }
 
+EXTENDED_CASES = {
+    "D3": ("line", {"length_cm": 10, "heading_deg": 180}, "XY",
+           "Move your end effector in a straight line 10 cm along the negative X axis of the robot base. Then stop."),
+    "D4": ("line", {"length_cm": 10, "heading_deg": 270}, "XY",
+           "Move your end effector in a straight line 10 cm along the negative Y axis of the robot base. Then stop."),
+    "D5": ("line", {"length_cm": 10, "heading_deg": 90}, "XZ",
+           LINE.format(length=10, axis="Z")),
+    "D6": ("line", {"length_cm": 10, "heading_deg": 45}, "XY",
+           "Move your end effector in a straight line for 10 cm, halfway between the positive X and positive Y axes of the robot base. Then stop."),
+    "C3": ("circle", {"diameter_cm": 12, "radial_deg": 0, "rotation": 1}, "XY",
+           "Trace one 12 cm diameter circle in the robot base XY plane. Start at the circle's positive X edge and move counterclockwise as viewed from above. Then stop."),
+    "C4": ("circle", {"diameter_cm": 12, "radial_deg": 0, "rotation": -1}, "XY",
+           "Trace one 12 cm diameter circle in the robot base XY plane. Start at the circle's positive X edge and move clockwise as viewed from above. Then stop."),
+    "C5": ("circle", {"diameter_cm": 10, "radial_deg": 0, "rotation": 1}, "XZ",
+           "Trace one 10 cm diameter circle in the robot base XZ plane. Start at the circle's positive X edge and initially move toward positive Z. Then stop."),
+    "C6": ("circle", {"diameter_cm": 10, "radial_deg": 0, "rotation": 1}, "YZ",
+           "Trace one 10 cm diameter circle in the robot base YZ plane. Start at the circle's positive Y edge and initially move toward positive Z. Then stop."),
+}
+CASES = {case_id: (kind, params, "XY", prompt) for case_id, (kind, params, prompt) in CASES.items()}
+
 
 def absolute_action(command, xyz, rotation):
     delta_xyz, delta_rotation = np.split(np.clip(command[:6], -1, 1) * OSC_SCALE, 2)
@@ -120,11 +140,12 @@ def score(motion, reference, actual):
     return dict(report, status="pass" if report["passed"] else "geometry_failed")
 
 
-def draw_projection(ax, reference, actual, second):
-    ax.plot(reference[:, 0], reference[:, second], "--", color="#51657e", label="Target")
-    ax.plot(actual[:, 0], actual[:, second], color="#146c9c", label="Measured")
+def draw_projection(ax, reference, actual, axes):
+    first, second = axes
+    ax.plot(reference[:, first], reference[:, second], "--", color="#51657e", label="Target")
+    ax.plot(actual[:, first], actual[:, second], color="#146c9c", label="Measured")
     for path, color in ((reference, "#51657e"), (actual, "#146c9c")):
-        points = path[:, [0, second]]
+        points = path[:, list(axes)]
         length = np.r_[0, np.linalg.norm(np.diff(points, axis=0), axis=1).cumsum()]
         if length[-1] > 1:
             for fraction in (0.3, 0.65):
@@ -132,14 +153,14 @@ def draw_projection(ax, reference, actual, second):
                 if before < after:
                     ax.annotate("", xy=points[after], xytext=points[before],
                                 arrowprops={"arrowstyle": "->", "color": color})
-    ax.scatter(*actual[0, [0, second]], color="#1f7b75", marker="o", label="Start", s=25)
-    ax.scatter(*actual[-1, [0, second]], color="#bc4933", marker="x", label="End", s=45)
-    ax.set(xlabel="TCP X from start (cm)", ylabel=f"TCP {'XYZ'[second]} from start (cm)", aspect="equal")
+    ax.scatter(*actual[0, list(axes)], color="#1f7b75", marker="o", label="Start", s=25)
+    ax.scatter(*actual[-1, list(axes)], color="#bc4933", marker="x", label="End", s=45)
+    ax.set(xlabel=f"TCP {'XYZ'[first]} from start (cm)", ylabel=f"TCP {'XYZ'[second]} from start (cm)", aspect="equal")
     ax.grid(alpha=0.25)
 
 
-def square_limits(ax, points, second):
-    plane = points[:, [0, second]]
+def square_limits(ax, points, axes):
+    plane = points[:, list(axes)]
     low = plane.min(axis=0)
     high = plane.max(axis=0)
     center = (low + high) / 2
@@ -148,42 +169,48 @@ def square_limits(ax, points, second):
 
 
 def plot_trial(output, case_id, reference, actual, score_report):
-    figure, axes = plt.subplots(1, 2, figsize=(10, 4.7), layout="constrained")
+    figure, axes = plt.subplots(1, 3, figsize=(14, 4.7), layout="constrained")
     offset = reference[0]
     reference = (reference - offset) * 100
     actual = (actual - offset) * 100
-    for ax, second in zip(axes, (1, 2)):
-        draw_projection(ax, reference, actual, second)
-        square_limits(ax, np.concatenate((reference, actual)), second)
-    axes[1].legend(loc="best")
+    for ax, projection in zip(axes, ((0, 1), (0, 2), (1, 2))):
+        draw_projection(ax, reference, actual, projection)
+        square_limits(ax, np.concatenate((reference, actual)), projection)
+    axes[-1].legend(loc="best")
     figure.suptitle(f"SpatialMotion {case_id} · {score_report['status']}")
     figure.savefig(output / "trajectory.png", dpi=140)
     plt.close(figure)
 
 
 def plot_overview(output, trials):
-    figure, axes = plt.subplots(3, 2, figsize=(10, 12), layout="constrained", sharex="row", sharey="row")
+    rows = len(trials) // 2
+    figure, axes = plt.subplots(rows, 2, figsize=(10, 4 * rows), layout="constrained")
     for index, row in enumerate(axes):
         row_paths = []
+        projections = []
         for ax, (report, reference, actual) in zip(row, trials[index * 2 : index * 2 + 2]):
             offset = reference[0]
             reference = (reference - offset) * 100
             actual = (actual - offset) * 100
-            draw_projection(ax, reference, actual, 1)
+            projection = tuple("XYZ".index(axis) for axis in report["plane"])
+            draw_projection(ax, reference, actual, projection)
             ax.set_title(f"{report['case_id']} · {report['status']}")
-            row_paths.extend((reference, actual))
-        square_limits(row[0], np.concatenate(row_paths), 1)
+            row_paths.append(np.concatenate((reference, actual)))
+            projections.append(projection)
+        for ax, points, projection in zip(row, row_paths, projections):
+            comparison = np.concatenate(row_paths) if projections[0] == projections[1] else points
+            square_limits(ax, comparison, projection)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside upper center", ncols=4)
     figure.savefig(output / "overview.png", dpi=130)
     plt.close(figure)
 
 
-def run_trial(env, args, case_id, client, image_tools):
-    kind, parameters, prompt = CASES[case_id]
+def run_trial(env, args, case_id, case, client, image_tools):
+    kind, parameters, plane, prompt = case
     output = args.output / case_id
     output.mkdir(exist_ok=False, parents=True)
-    motion = build_motion(kind, "XY", parameters)
+    motion = build_motion(kind, plane, parameters)
     obs, tail = prepare(env, args.seed, np.asarray([args.start], dtype=np.float32))
     raw = env.unwrapped
     xyz, rotation = tcp_pose(raw)
@@ -226,7 +253,7 @@ def run_trial(env, args, case_id, client, image_tools):
                 stop_reason = "environment_terminated" if bool(terminated.item()) else "environment_truncated"
                 break
     actual = np.stack(actual)
-    report = dict(score(motion, reference, actual), case_id=case_id, prompt=prompt, kind=kind,
+    report = dict(score(motion, reference, actual), case_id=case_id, prompt=prompt, kind=kind, plane=plane,
                   parameters=parameters, start_xyz_m=actual[0].tolist(), seed=args.seed,
                   start_error_mm=1000 * start_error, steps=len(actual) - 1,
                   control_hz=raw.control_freq, stop_reason=stop_reason, policy=args.policy_label,
@@ -245,7 +272,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--case", choices=CASES, nargs="+")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--case", choices=CASES | EXTENDED_CASES, nargs="+")
+    selection.add_argument("--extended", action="store_true", help="Run eight additional direction and circle trials.")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--start", type=float, nargs=3, default=START)
@@ -253,6 +282,8 @@ def main():
     mode.add_argument("--expert", action="store_true", help="Replay reference through the same action bridge.")
     mode.add_argument("--stationary", action="store_true", help="Check zero incremental pose commands.")
     args = parser.parse_args()
+    cases = CASES | EXTENDED_CASES
+    case_ids = args.case or (EXTENDED_CASES if args.extended else CASES)
     client = image_tools = None
     args.policy_label = "scripted_expert" if args.expert else "zero_command" if args.stationary else "pi05_libero"
     if not (args.expert or args.stationary):
@@ -263,7 +294,7 @@ def main():
     env = gym.make("SpatialMotion-v1", num_envs=1, obs_mode="rgb", sim_backend="gpu",
                    render_backend="gpu", control_mode="pd_ee_pose")
     try:
-        trials = [run_trial(env, args, case_id, client, image_tools) for case_id in (args.case or CASES)]
+        trials = [run_trial(env, args, case_id, cases[case_id], client, image_tools) for case_id in case_ids]
     finally:
         env.close()
     rows = [trial[0] for trial in trials]
