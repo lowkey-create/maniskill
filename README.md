@@ -89,3 +89,27 @@ five consecutive steps. The placement trials also require the native
 PickCube success condition. The runner saves model actions, applied
 commands, measurements and video. Cube and goal poses are used for
 logging and scoring.
+
+## Run the four line tasks in native LIBERO
+
+Use the same LIBERO and openpi runtime as the native LIBERO benchmark.
+The client imports the official example helpers from openpi/examples/libero,
+so that directory and the pinned LIBERO checkout must be on PYTHONPATH.
+Run the client by file path with the LIBERO interpreter. It uses MuJoCo and
+does not need ManiSkill's Python packages.
+
+Start the local openpi service on port 18000, then run:
+
+~~~bash
+python spatial_motion/eval_libero_lines.py --output results/libero_lines/model
+python spatial_motion/eval_libero_lines.py --expert --output results/libero_lines/expert
+~~~
+
+Each trial resets to the same LIBERO-Spatial bowl-and-plate scene and moves
+the Panda to [0.505, 0, 0.260] m in its base frame. The model is scored
+on four 10 cm straight motions along +X, -X, +Z, and -Z. The robot takes
+the first five native LIBERO actions per inference and runs for 120 steps
+at 20 Hz. The thresholds are 1 cm for length error, 10 degrees for heading
+error, and 1 cm for maximum distance from the desired line segment.
+Each output directory contains videos, per-step actions and TCP positions,
+trajectory plots, and a summary.
