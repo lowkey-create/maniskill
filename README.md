@@ -37,3 +37,31 @@ and slot. Each split, motion family, and recording shard gets a trajectory
 overview. Each family also gets a `by_plane.png` breakdown. See
 [the collection notes](spatial_motion/NOTES.md) for geometry, the data layout,
 and acceptance criteria.
+
+## Reproduce the pi0.5-LIBERO rollouts
+
+These are the scripts used on js02. They assume the SpatialMotion checkout
+is at /root/maniskill_project with its ManiSkill .venv. The separate openpi
+runtime uses upstream commit 215abfb217dbac7d5f1273282331b9b1866c0479.
+
+The data directory /root/rivermind-data/spatial_rollout_openpi holds the
+openpi checkout at openpi-src/, the official pi05_libero checkpoint from
+gs://openpi-assets/checkpoints/pi05_libero at model/, the PaliGemma tokenizer
+at checkpoints/big_vision/paligemma_tokenizer.model, and a warmup.npz with
+image, wrist, and state arrays from a SpatialMotion reset. The runner expects
+model/.download_complete after the complete checkpoint has been downloaded.
+These runtime files live on the data disk.
+
+~~~bash
+cd /root/maniskill_project
+base=/root/rivermind-data/spatial_rollout_openpi
+cp spatial_motion/serve_rollout.py "$base/serve_rollout.py"
+bash spatial_motion/run_suite.sh           # Six original trials
+bash spatial_motion/run_extended_suite.sh  # Eight additional trials and expert controls
+~~~
+
+Run the suites sequentially. The server loads the checkpoint and runs one
+warmup inference before listening on local WebSocket port 18000.
+At each step the client sends both RGB frames, the robot state, and the
+instruction, then executes the first action from the returned chunk.
+Outputs are saved in the data directory under trials/.
