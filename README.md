@@ -65,3 +65,24 @@ warmup inference before listening on local WebSocket port 18000.
 At each step the client sends both RGB frames, the robot state, and the
 instruction, then executes the first action from the returned chunk.
 Outputs are saved in the data directory under trials/.
+
+## Run the RGB-D-assisted PickCube diagnostic
+
+This diagnostic uses the ManiSkill Panda and PickCube scene with camera
+extrinsics and a reset posture measured in LIBERO. It uses an RGB-D
+measurement of the red cube and compensates for the 6.4 mm difference
+between the LIBERO and ManiSkill Panda tool centers.
+
+Start the same local openpi service on port 18000 in the openpi environment.
+In the SpatialMotion environment, with the openpi client available, run
+
+~~~bash
+.venv/bin/python -m spatial_motion.eval_pickcube results/pickcube_assisted
+~~~
+
+The VLA proposes the grasp. Once it sends a close command, the RGB-D
+executor aligns the arm, waits until the TCP is within 4 mm of the
+estimated grasp point, closes the gripper, and lifts. A trial passes when
+ManiSkill detects a grasp and the cube stays at least 5 cm above its reset
+height for five consecutive steps. The script records the VLA handoff,
+executor phase, cube motion, and video for each of three fixed seeds.
