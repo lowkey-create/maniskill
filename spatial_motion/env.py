@@ -43,11 +43,11 @@ class SpatialMotionEnv(BaseEnv):
         return [
             CameraConfig(
                 CAMERAS[0], sapien_utils.look_at([1.1, -0.85, 0.78], [0.38, 0, 0.28]),
-                256, 192, np.pi / 3, 0.01, 10,
+                256, 256, np.pi / 3, 0.01, 10,
             ),
             CameraConfig(
                 CAMERAS[1], sapien_utils.look_at([-0.055, 0, 0.015], [0, 0, 0.23]),
-                256, 192, np.pi / 2, 0.01, 10,
+                256, 256, np.pi / 2, 0.01, 10,
                 mount=self.agent.robot.links_map["panda_hand"],
             ),
         ]

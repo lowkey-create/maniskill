@@ -1,5 +1,35 @@
 # SpatialMotion
 
+## Fixed-start square RGB and LeRobot v2.1
+
+Generate the fixed-start corpus with the same Panda `pd_ee_pose` controller.
+Both scene cameras render native 256 by 256 RGB. The common start is
+`[0.505, 0, 0.260]` metres in the Panda base frame. The plan removes
+duplicate ordered paths, screens tracking at the common start, and fills
+the per-action quotas from deterministic replacement candidates.
+
+Run from the repository root with the ManiSkill interpreter. Supply the
+interpreter from the pinned openpi/LeRobot v2.1 environment for the writer.
+
+```bash
+.venv/bin/python -m spatial_motion.generate_fixed_corpus --pilot \
+  --export-python /path/to/openpi/.venv/bin/python --output results/fixed_pilot
+.venv/bin/python -m spatial_motion.generate_fixed_corpus --num-envs 64 \
+  --export-python /path/to/openpi/.venv/bin/python --output results/fixed_lerobot
+```
+
+The full plan allocates 5,069 training, 563 validation, and 1,364 test
+episodes. Each output split has its own LeRobot v2.1 metadata, numeric
+Parquet tables, two H.264 camera videos per episode, and trajectory plot.
+The manifest maps episode indices to language and trajectory parameters.
+Actions are the native 7D absolute targets in the Panda base frame.
+The state is the pre-action TCP pose in the same frame. Joint positions,
+joint velocities, tracking error, and flattened camera calibration are
+stored separately. Episodes end after their own motion samples and the
+20-step terminal hold. Temporary HDF5 shards are discarded after export.
+
+## Original variable-start collection
+
 Generate motion demonstrations for a Panda arm in ManiSkill 3.0.1. The
 deterministic plan uses 11 reference planes and eight motion types, with
 7,392 training, 1,188 validation, and 1,364 test demonstrations.
