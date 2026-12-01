@@ -1,3 +1,1 @@
-from .env import SpatialMotionEnv
-
-__all__ = ["SpatialMotionEnv"]
+"""SpatialMotion expert collection in LIBERO."""

@@ -1,65 +1,96 @@
-"""Check recorded state/action alignment and decode camera videos."""
+"""Verify LeRobot decoding and native LIBERO action replay, and plot coverage."""
 import argparse
 import json
-import subprocess
+from collections import defaultdict
 from pathlib import Path
 
-import h5py
 import numpy as np
 
-from .env import CAMERAS, CONTROL_MODE
+from .env import CAMERAS, FPS, SIZE, SpatialMotion
 
 
-def verify(directory):
-    with h5py.File(directory / "expert.h5") as h5:
-        n, b, d = h5["action"].shape
-        assert h5.attrs["complete"] and h5.attrs["control_mode"] == CONTROL_MODE and d == 7
-        assert h5["state/qpos"].shape == h5["state/qvel"].shape == (n + 1, b, 9)
-        assert h5["state/tcp_pose_base"].shape == (n + 1, b, 7)
-        assert not h5["terminated"][:].any() and not h5["truncated"][:].any()
-        target = h5["target_xyz_base_m"][:]
-        tcp = h5["state/tcp_pose_base"][1:, :, :3]
-        error = target - tcp
-        norm = np.linalg.norm(error, axis=-1)
-        np.testing.assert_allclose(h5["error_xyz_base_m"][:], error)
-        np.testing.assert_allclose(h5["error_norm_m"][:], norm)
-        action = h5["action"][:]
-        np.testing.assert_array_equal(action[..., :3], target)
-        for key in ("state/qpos", "state/qvel", "state/tcp_pose_base", "action"):
-            assert np.isfinite(h5[key][:]).all(), key
-        with (directory / "tracking.csv").open() as file:
-            rows = np.loadtxt(file, delimiter=",", skiprows=1, ndmin=2)
-        assert rows.shape == (n * b, 13 + d)
-        np.testing.assert_allclose(rows[:, 0], np.repeat(np.arange(n), b))
-        np.testing.assert_allclose(rows[:, 1], np.tile(np.arange(b), n))
-        np.testing.assert_allclose(rows[:, 3:], np.concatenate(
-            (target, tcp, error, norm[..., None], action), axis=-1).reshape(n * b, 10 + d))
-        videos = {}
-        assert set(h5["rgb"]) == set(CAMERAS)
-        for camera, frames in h5["rgb"].items():
-            assert frames.shape == (n + 1, b, 192, 256, 3)
-            assert frames.dtype == np.uint8
-            for slot in range(b):
-                assert np.std(frames[0, slot]) > 0
-                assert np.any(frames[0, slot] != frames[n // 3, slot])
-                if slot >= h5.attrs["video_envs"]:
-                    continue
-                path = directory / f"{camera}_env{slot:03d}.mp4"
-                probe = json.loads(subprocess.check_output([
-                    "ffprobe", "-v", "error", "-select_streams", "v:0",
-                    "-count_frames", "-show_streams", "-of", "json", str(path),
-                ]))["streams"][0]
-                assert int(probe["nb_read_frames"]) == n + 1
-                assert (probe["height"], probe["width"]) == (192, 256)
-                videos[path.name] = int(probe["nb_read_frames"])
-    return {"trajectory": directory.name, "transitions": n, "envs": b, "videos": videos}
+def plot_coverage(root, groups):
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    fig, panels = plt.subplots(2, 4, figsize=(15, 8), subplot_kw={"projection": "3d"}, layout="constrained")
+    for ax, (kind, paths) in zip(panels.flat, sorted(groups.items())):
+        selected = np.linspace(0, len(paths) - 1, min(160, len(paths)), dtype=int)
+        for index in selected:
+            target, actual = paths[index]
+            if len(paths) <= 12:
+                ax.plot(*(100 * target).T, color="gray", ls="--", lw=0.9)
+            ax.plot(*(100 * actual).T, lw=0.9, alpha=0.85 if len(paths) <= 12 else 0.3)
+        scale = np.ptp(100 * np.concatenate([paths[i][1] for i in selected]), axis=0)
+        ax.set(title=f"{kind} ({len(selected)}/{len(paths)})",
+               xlabel="X (cm)", ylabel="Y (cm)", zlabel="Z (cm)")
+        ax.set_box_aspect(np.maximum(scale, 2))
+    for ax in list(panels.flat)[len(groups):]:
+        ax.set_axis_off()
+    fig.savefig(root / "trajectory_overview.png", dpi=150)
+    plt.close(fig)
+
+
+def verify(root, replay_limit, seed):
+    import pyarrow.parquet as pq
+    from lerobot.common.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+
+    meta = LeRobotDatasetMetadata(f"spatialmotion/libero-{root.name}", root=root)
+    base = root / "evaluation"
+    records = [json.loads(line) for line in (base / "episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(records) == meta.total_episodes
+    selected = records if replay_limit < 0 else [records[i] for i in
+        np.linspace(0, len(records) - 1, min(len(records), replay_limit), dtype=int)]
+    selected_indices = {record["episode_index"] for record in selected}
+    reader = LeRobotDataset(
+        meta.repo_id, root=root, episodes=sorted(selected_indices), video_backend="pyav",
+        delta_timestamps={"actions": [offset / FPS for offset in range(10)]},
+    )
+    sim = SpatialMotion(seed=seed, render=False)
+    errors = []
+    groups = defaultdict(list)
+    sample_offset = 0
+    try:
+        for item in records:
+            episode = item["episode_index"]
+            with np.load(base / f"episode_{episode:06d}.npz") as trace:
+                target, measured = trace["target_tcp_base_m"], trace["measured_tcp_base_m"]
+            groups[item["kind"]].append((target, measured))
+            if episode not in selected_indices:
+                continue
+            actions = np.asarray(pq.read_table(root / meta.get_data_file_path(episode))["actions"].to_pylist(),
+                                 dtype=np.float32)
+            first = reader[sample_offset]
+            assert first["task"] == item["language"]
+            assert all(tuple(first[key].shape) == (3, SIZE, SIZE) for key in CAMERAS)
+            assert tuple(first["state"].shape) == (8,)
+            assert tuple(first["actions"].shape) == (10, 7)
+            np.testing.assert_array_equal(first["actions"][0].numpy(), actions[0])
+            _, _, _, actual, collision = sim.rollout(replay=actions)
+            error = float(np.linalg.norm(actual - measured, axis=1).max())
+            if collision or error > 0.001:
+                raise RuntimeError(f"Episode {episode} replay diverged: {error:.6g} m")
+            errors.append(error)
+            sample_offset += len(actions)
+    finally:
+        sim.close()
+    plot_coverage(root, groups)
+    result = dict(episodes=meta.total_episodes, frames=meta.total_frames, checked_replays=len(errors),
+                  max_replay_error_m=max(errors), fps=meta.fps)
+    (root / "verification.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(dict(root=str(root), **result)), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, nargs="+")
+    parser.add_argument("--replays", type=int, default=12)
+    parser.add_argument("--seed", type=int, default=7)
+    args = parser.parse_args()
+    for root in args.root:
+        verify(root.resolve(), args.replays, args.seed)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path)
-    directory = parser.parse_args().run
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    runs = dict.fromkeys((directory / entry["shard"]).parent for entry in manifest)
-    for run in runs:
-        print(json.dumps(verify(run)))
+    main()

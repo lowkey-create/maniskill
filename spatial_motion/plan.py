@@ -1,4 +1,4 @@
-"""Deterministic Cartesian grids from the 9,944-episode SpatialMotion plan."""
+"""Deterministic trajectory geometry and candidate grids."""
 from dataclasses import dataclass
 from itertools import product
 
@@ -6,13 +6,7 @@ import numpy as np
 
 STEP_M = 0.0035
 HOLD = 20
-START_TOLERANCE_M = 0.002
 TRACK_TOLERANCE_M = 0.010
-SPLITS = ("train", "validation", "test")
-STARTS = np.asarray(list(product(
-    (470, 488, 505, 522, 540), (-45, -22, 0, 22, 45), (240, 260, 280, 300)
-)), dtype=np.float32) / 1000
-START_INDICES = {"train": (0, 1, 2), "validation": (3,), "test": (0,)}
 X, Y, Z = np.eye(3)
 PLANES = {"XY": (X, Y), "XZ": (X, Z), "YZ": (Y, Z)}
 for axis in ("X", "Y"):
@@ -154,20 +148,3 @@ def motions(split):
                     **parameters}
         for plane, values in product(PLANES, product(*grid.values())):
             yield build_motion(kind, plane, dict(zip(grid, values)))
-
-
-def pilot_plan(plan):
-    """Two cases per action, with both face relations for the three compositions."""
-    pilot = {split: [] for split in SPLITS}
-    for number, kind in enumerate(VARIABLES):
-        splits = ("test", "test") if kind == "circle_line" else (
-            "train", "validation" if number % 2 == 0 else "test")
-        for index, split in enumerate(splits):
-            plane = "XY" if index == 0 else "XY tilted +30° about base +X"
-            face = FACES[index] if kind in ("line_line", "line_circle", "zigzag_circle") else "same"
-            case, motion = next((case, motion) for case, motion in plan[split]
-                                if motion.kind == kind and motion.plane == plane
-                                and motion.parameters.get("face", "same") == face
-                                and motion.parameters.get("rotation", SIGNS[index]) == SIGNS[index])
-            pilot[split].append((case, motion))
-    return pilot

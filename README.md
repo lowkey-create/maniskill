@@ -1,145 +1,25 @@
-# SpatialMotion
+# SpatialMotion in LIBERO
 
-## Fixed-start square RGB and LeRobot v2.1
+Panda free-space demonstrations with a fixed start, native LIBERO OSC_POSE at 20 Hz, and two 256×256 RGB cameras. The eight motion types and 6,996-episode quotas come from the fixed-start trajectory plan.
 
-Generate the fixed-start corpus with the same Panda `pd_ee_pose` controller.
-Both scene cameras render native 256 by 256 RGB. The common start is
-`[0.505, 0, 0.260]` metres in the Panda base frame. The plan removes
-duplicate ordered paths, screens tracking at the common start, and fills
-the per-action quotas from deterministic replacement candidates.
+## Run
 
-Run from the repository root with the ManiSkill interpreter. Supply the
-interpreter from the pinned openpi/LeRobot v2.1 environment for the writer.
+Use LIBERO at `f78abd68ee283de9f9be3c8f7e2a9ad60246e95c`, robosuite 1.4.1, MuJoCo 3.2.3, and the LeRobot v2.1 revision `0cf864870cf29f4738d3ade893e6fd13fbd7cdb5` pinned by the target OpenPI revision. The tested I/O stack uses NumPy 1.26, PyAV 17.0, Datasets 3.6, PyArrow 19, PyTorch 2.7 and torchvision 0.22. FFmpeg must include libx264. For headless NVIDIA rendering use EGL and keep numerical libraries at one thread per worker.
 
-```bash
-.venv/bin/python -m spatial_motion.generate_fixed_corpus --pilot \
-  --export-python /path/to/openpi/.venv/bin/python --output results/fixed_pilot
-.venv/bin/python -m spatial_motion.generate_fixed_corpus --num-envs 64 \
-  --export-python /path/to/openpi/.venv/bin/python --output results/fixed_lerobot
+```sh
+export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -m spatial_motion.collect --pilot --workers 4 --output /data/libero-pilot
+python -m spatial_motion.verify /data/libero-pilot/pilot --replays -1
+python -m spatial_motion.collect --workers 8 --output /data/libero-full
+python -m spatial_motion.verify /data/libero-full/train /data/libero-full/validation /data/libero-full/test
 ```
 
-The full plan allocates 5,069 training, 563 validation, and 1,364 test
-episodes. Each output split has its own LeRobot v2.1 metadata, numeric
-Parquet tables, two H.264 camera videos per episode, and trajectory plot.
-The manifest maps episode indices to language and trajectory parameters.
-Actions are the native 7D absolute targets in the Panda base frame.
-The state is the pre-action TCP pose in the same frame. Joint positions,
-joint velocities, tracking error, and flattened camera calibration are
-stored separately. Episodes end after their own motion samples and the
-20-step terminal hold. Temporary HDF5 shards are discarded after export.
+The path advances by 3.5 mm per target at 20 Hz. Composite waypoints settle for 8 steps at each junction and all motions hold for 20 steps after the final target. Geometric acceptance uses a 1 cm bidirectional path tolerance plus per-segment geometry checks. Target-to-measured distance at the same timestamp is recorded independently.
 
-## Original variable-start collection
+Use a new output directory for each run. Result and candidate counts are in `summary.json` and `candidates.jsonl`.
 
-Generate motion demonstrations for a Panda arm in ManiSkill 3.0.1. The
-deterministic plan uses 11 reference planes and eight motion types, with
-7,392 training, 1,188 validation, and 1,364 test demonstrations.
+## Data
 
-## Run the plan
+Each split is a LeRobot v2.1 dataset. One episode contains one instruction and one or more trajectory segments. Each frame stores pre-action world-frame robot state (XYZ, axis-angle, two finger positions), two RGB views, and the seven normalized commands actually sent to `env.step`. OpenPI reads `image`, `wrist_image`, `state`, `actions`, and the task prompt. For `pi05_base`, use the LIBERO field mapping with `extra_delta_transform=False` and compute normalization from the training split.
 
-Use Linux with a CUDA-enabled PyTorch installation, an NVIDIA Vulkan device,
-and FFmpeg with `ffprobe`. Install `mani-skill==3.0.1`, `h5py`, `matplotlib`,
-`imageio` and `imageio-ffmpeg` into the project environment.
-
-Run from the repository root. Give each collection command a fresh output
-directory on the data disk.
-
-```bash
-.venv/bin/python -m unittest spatial_motion.test_plan
-.venv/bin/python -m spatial_motion.generate_corpus --plan-only --output results/plan
-OMP_NUM_THREADS=1 .venv/bin/python -m spatial_motion.generate_corpus --pilot --output /root/rivermind-data/spatial_pilot
-OMP_NUM_THREADS=1 .venv/bin/python -m spatial_motion.generate_corpus --output /root/rivermind-data/spatial_corpus
-```
-
-The pilot records 16 demonstrations. The full collector uses 64 parallel
-environments by default. Set `--num-envs` to change the batch size and
-`--video-envs` to change the number of preview videos per camera and shard.
-Each demonstration keeps both complete RGB streams in HDF5.
-
-## Inspect results
-
-```bash
-.venv/bin/python -m spatial_motion.verify /root/rivermind-data/spatial_corpus
-.venv/bin/python -m spatial_motion.plot_corpus /root/rivermind-data/spatial_corpus
-```
-
-`manifest.json` maps each accepted episode and instruction to an HDF5 shard
-and slot. Each split, motion family, and recording shard gets a trajectory
-overview. Each family also gets a `by_plane.png` breakdown. See
-[the collection notes](spatial_motion/NOTES.md) for geometry, the data layout,
-and acceptance criteria.
-
-## Reproduce the pi0.5-LIBERO rollouts
-
-These are the scripts used on js02. They assume the SpatialMotion checkout
-is at /root/maniskill_project with its ManiSkill .venv. The separate openpi
-runtime uses upstream commit 215abfb217dbac7d5f1273282331b9b1866c0479.
-
-The data directory /root/rivermind-data/spatial_rollout_openpi holds the
-openpi checkout at openpi-src/, the official pi05_libero checkpoint from
-gs://openpi-assets/checkpoints/pi05_libero at model/, the PaliGemma tokenizer
-at checkpoints/big_vision/paligemma_tokenizer.model, and a warmup.npz with
-image, wrist, and state arrays from a SpatialMotion reset. The runner expects
-model/.download_complete after the complete checkpoint has been downloaded.
-These runtime files live on the data disk.
-
-~~~bash
-cd /root/maniskill_project
-base=/root/rivermind-data/spatial_rollout_openpi
-cp spatial_motion/serve_rollout.py "$base/serve_rollout.py"
-bash spatial_motion/run_suite.sh           # Six original trials
-bash spatial_motion/run_extended_suite.sh  # Eight additional trials and expert controls
-~~~
-
-Run the suites sequentially. The server loads the checkpoint and runs one
-warmup inference before listening on local WebSocket port 18000.
-At each step the client sends both RGB frames, the robot state, and the
-instruction, then executes the first action from the returned chunk.
-Outputs are saved in the data directory under trials/.
-
-
-## Evaluate unassisted VLA on PickCube
-
-The task uses ManiSkill's Panda and PickCube scene, with a wrist camera and
-a visible green goal in the RGB observations. The model receives two RGB
-images, Panda proprioception, and a language prompt. The bridge converts
-the model action into a ManiSkill command and applies its gripper command.
-The client executes five model actions before taking a new prediction.
-
-With the local openpi service listening on port 18000, run:
-
-~~~bash
-mkdir -p results
-.venv/bin/python -m spatial_motion.eval_pickcube results/pickcube_vla
-~~~
-
-The six trials cover lifting the cube and moving it to the green target,
-each at three fixed initial seeds. A lift requires ManiSkill to detect a
-grasp and the cube to remain at least 5 cm above its starting height for
-five consecutive steps. The placement trials also require the native
-PickCube success condition. The runner saves model actions, applied
-commands, measurements and video. Cube and goal poses are used for
-logging and scoring.
-
-## Run the four line tasks in native LIBERO
-
-Use the same LIBERO and openpi runtime as the native LIBERO benchmark.
-The client imports the official example helpers from openpi/examples/libero,
-so that directory and the pinned LIBERO checkout must be on PYTHONPATH.
-Run the client by file path with the LIBERO interpreter. It uses MuJoCo and
-does not need ManiSkill's Python packages.
-
-Start the local openpi service on port 18000, then run:
-
-~~~bash
-python spatial_motion/eval_libero_lines.py --output results/libero_lines/model
-python spatial_motion/eval_libero_lines.py --expert --output results/libero_lines/expert
-~~~
-
-Each trial resets to the same LIBERO-Spatial bowl-and-plate scene and moves
-the Panda to [0.505, 0, 0.260] m in its base frame. The model is scored
-on four 10 cm straight motions along +X, -X, +Z, and -Z. The robot takes
-the first five native LIBERO actions per inference and runs for 120 steps
-at 20 Hz. The thresholds are 1 cm for length error, 10 degrees for heading
-error, and 1 cm for maximum distance from the desired line segment.
-Each output directory contains videos, per-step actions and TCP positions,
-trajectory plots, and a summary.
+Per-episode evaluation files contain target and measured TCP in Panda base coordinates, including the initial and final points, plus tracking errors. The matching entry in `evaluation/episodes.jsonl` provides episode index, geometry, instruction and metrics. The verification command decodes LeRobot samples, replays their stored actions and writes a coverage figure for each split. To test the OpenPI training batch, point `HF_LEROBOT_HOME/spatialmotion/libero-<split>` at the split directory and run `python -m spatial_motion.verify_openpi <split-directory>` in the target OpenPI environment.
