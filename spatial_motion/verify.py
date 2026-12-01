@@ -17,7 +17,7 @@ def plot_coverage(root, groups):
     from matplotlib.ticker import MaxNLocator
 
     fig, panels = plt.subplots(2, 4, figsize=(18, 10), subplot_kw={"projection": "3d"})
-    fig.subplots_adjust(left=0.04, right=0.96, bottom=0.10, top=0.90, wspace=0.23, hspace=0.22)
+    fig.subplots_adjust(left=0.04, right=0.93, bottom=0.10, top=0.90, wspace=0.23, hspace=0.22)
     fig.suptitle(f"Panda TCP trajectories in base coordinates ({root.name})", fontsize=15)
     for ax, (kind, paths) in zip(panels.flat, sorted(groups.items())):
         selected = np.linspace(0, len(paths) - 1, min(160, len(paths)), dtype=int)
@@ -61,7 +61,7 @@ def verify(root, replay_limit, seed):
         np.linspace(0, len(records) - 1, min(len(records), replay_limit), dtype=int)]
     selected_indices = {record["episode_index"] for record in selected}
     reader = LeRobotDataset(
-        meta.repo_id, root=root, episodes=sorted(selected_indices), video_backend="pyav",
+        meta.repo_id, root=root, video_backend="pyav",
         delta_timestamps={"actions": [offset / FPS for offset in range(10)]},
     )
     sim = SpatialMotion(seed=seed, render=False)
@@ -74,11 +74,13 @@ def verify(root, replay_limit, seed):
             with np.load(base / f"episode_{episode:06d}.npz") as trace:
                 target, measured = trace["target_tcp_base_m"], trace["measured_tcp_base_m"]
             groups[item["kind"]].append((target, measured))
+            first_frame = sample_offset
+            sample_offset += item["frames"]
             if episode not in selected_indices:
                 continue
             actions = np.asarray(pq.read_table(root / meta.get_data_file_path(episode))["actions"].to_pylist(),
                                  dtype=np.float32)
-            first = reader[sample_offset]
+            first = reader[first_frame]
             assert first["task"] == item["language"]
             assert all(tuple(first[key].shape) == (3, SIZE, SIZE) for key in CAMERAS)
             assert tuple(first["state"].shape) == (8,)
@@ -89,7 +91,6 @@ def verify(root, replay_limit, seed):
             if collision or error > 0.001:
                 raise RuntimeError(f"Episode {episode} replay diverged: {error:.6g} m")
             errors.append(error)
-            sample_offset += len(actions)
     finally:
         sim.close()
     plot_coverage(root, groups)
