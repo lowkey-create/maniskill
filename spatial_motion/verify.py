@@ -13,8 +13,12 @@ def plot_coverage(root, groups):
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.ticker import MaxNLocator
 
-    fig, panels = plt.subplots(2, 4, figsize=(15, 8), subplot_kw={"projection": "3d"}, layout="constrained")
+    fig, panels = plt.subplots(2, 4, figsize=(18, 10), subplot_kw={"projection": "3d"})
+    fig.subplots_adjust(left=0.04, right=0.96, bottom=0.10, top=0.90, wspace=0.23, hspace=0.22)
+    fig.suptitle(f"Panda TCP trajectories in base coordinates ({root.name})", fontsize=15)
     for ax, (kind, paths) in zip(panels.flat, sorted(groups.items())):
         selected = np.linspace(0, len(paths) - 1, min(160, len(paths)), dtype=int)
         for index in selected:
@@ -22,12 +26,25 @@ def plot_coverage(root, groups):
             if len(paths) <= 12:
                 ax.plot(*(100 * target).T, color="gray", ls="--", lw=0.9)
             ax.plot(*(100 * actual).T, lw=0.9, alpha=0.85 if len(paths) <= 12 else 0.3)
-        scale = np.ptp(100 * np.concatenate([paths[i][1] for i in selected]), axis=0)
+        points = 100 * np.concatenate([curve for i in selected for curve in paths[i]])
+        low, high = points.min(axis=0), points.max(axis=0)
+        center = (low + high) / 2
+        extent = np.maximum((high - low) * 1.15, 3)
+        for axis, setter, mid, width in zip(
+            (ax.xaxis, ax.yaxis, ax.zaxis), (ax.set_xlim, ax.set_ylim, ax.set_zlim), center, extent,
+        ):
+            setter(mid - width / 2, mid + width / 2)
+            axis.set_major_locator(MaxNLocator(nbins=4))
+        ax.tick_params(labelsize=8, pad=1)
         ax.set(title=f"{kind} ({len(selected)}/{len(paths)})",
                xlabel="X (cm)", ylabel="Y (cm)", zlabel="Z (cm)")
-        ax.set_box_aspect(np.maximum(scale, 2))
+        ax.set_box_aspect(extent)
     for ax in list(panels.flat)[len(groups):]:
         ax.set_axis_off()
+    handles = [Line2D([0], [0], color="#1f77b4", label="Measured")]
+    if any(len(paths) <= 12 for paths in groups.values()):
+        handles.append(Line2D([0], [0], color="gray", ls="--", label="Target"))
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False)
     fig.savefig(root / "trajectory_overview.png", dpi=150)
     plt.close(fig)
 
